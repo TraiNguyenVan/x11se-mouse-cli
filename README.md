@@ -49,6 +49,24 @@ ln -s "$PWD/bin/x11se-mouse" ~/.local/bin/x11se-mouse
 ./bin/x11se-mouse set-light-power off
 ```
 
+## Interactive TUI
+
+Run with no command (or explicitly `./bin/x11se-mouse tui`) in a terminal to open the dashboard.
+
+| Key | Action |
+| --- | --- |
+| `d` | Set the active DPI: pick a verified value or type a custom one |
+| `p` | Set the polling rate to 125, 250, 500, or 1000 Hz |
+| `c` | Set the LED color from a palette or a `#RRGGBB` value |
+| `o` | Toggle the LED on or off |
+| `a` | Apply one of the seven saved DPI presets |
+| `v` | Show detected devices and model capabilities |
+| `r` | Refresh status now |
+| `?` | Toggle help |
+| `q` | Quit |
+
+The dashboard refreshes every 5 seconds over USB/receiver and every 30 seconds over Bluetooth. Every TUI setting change uses the same verified CLI path, and quitting waits for an in-flight write to finish. If stdin/stdout is not a terminal, no-argument invocations print help and exit with status 2.
+
 | Connection | DPI | Polling rate | Lighting |
 | --- | --- | --- | --- |
 | USB cable | Yes | Yes | — |
