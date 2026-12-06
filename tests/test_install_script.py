@@ -40,7 +40,7 @@ class InstallScriptTests(unittest.TestCase):
 
     def test_script_has_valid_syntax(self):
         result = subprocess.run(
-            ["bash", "-n", str(INSTALLER)], capture_output=True, text=True, timeout=30
+            ["bash", "-n", str(INSTALLER)], capture_output=True, text=True, timeout=30, check=False
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 

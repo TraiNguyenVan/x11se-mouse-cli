@@ -3,7 +3,6 @@ import curses
 import importlib.machinery
 import importlib.util
 import io
-import json
 import sys
 import unittest
 from pathlib import Path
@@ -16,6 +15,7 @@ from model_catalog import X11SE
 loader = importlib.machinery.SourceFileLoader(
     "x11se_cli_tui", str(Path(__file__).resolve().parents[1] / "bin/x11se-mouse"))
 spec = importlib.util.spec_from_loader(loader.name, loader)
+assert spec is not None
 cli = importlib.util.module_from_spec(spec)
 loader.exec_module(cli)
 
@@ -126,7 +126,7 @@ class TuiBackendTests(unittest.TestCase):
 
 class TuiAppStateTests(unittest.TestCase):
     def make_app(self):
-        return tui.App(backend=object())
+        return tui.App(backend=Mock(spec=tui.Backend))
 
     def test_navigation_wraps_with_tab_and_arrows(self):
         app = self.make_app()
@@ -165,6 +165,7 @@ class TuiAppStateTests(unittest.TestCase):
         app.status = {"dpi": 800}
         app._open_presets()
         app._handle_modal_key(curses.KEY_RIGHT)
+        assert app.modal is not None
         self.assertEqual(app.modal["index"], 2)
         app._handle_modal_key(curses.KEY_LEFT)
         self.assertEqual(app.modal["index"], 1)
@@ -203,14 +204,17 @@ class TuiAppStateTests(unittest.TestCase):
         app.capabilities = X11SE
         app.status = {"connected": True, "dpi": 1600, "stage": 2}
         app._open_dpi()
-        self.assertEqual(app.modal["kind"], "list")
-        self.assertEqual(app.modal["items"][app.modal["index"]], 1600)
-        self.assertIn("stage 2", app.modal["info"])
+        modal = app.modal
+        assert modal is not None
+        self.assertEqual(modal["kind"], "list")
+        self.assertEqual(modal["items"][modal["index"]], 1600)
+        self.assertIn("stage 2", modal["info"])
 
     def test_bluetooth_polling_modal_is_read_only(self):
         app = self.make_app()
         app.status = {"connected": True, "transport": "bluetooth"}
         app._open_polling()
+        assert app.modal is not None
         self.assertEqual(app.modal["kind"], "message")
         self.assertIn("fixed", app.modal["lines"][0])
 
@@ -218,6 +222,7 @@ class TuiAppStateTests(unittest.TestCase):
         app = self.make_app()
         app.status = {"connected": True, "transport": "wired"}
         app._open_color()
+        assert app.modal is not None
         self.assertEqual(app.modal["kind"], "message")
         self.assertIn("not verified", app.modal["lines"][0])
 
@@ -233,11 +238,12 @@ class TuiAppStateTests(unittest.TestCase):
     def test_invalid_custom_dpi_stays_open_with_an_explanation(self):
         app = self.make_app()
         app._open_custom_dpi()
+        assert app.modal is not None
         app.modal["text"] = "805"
         with patch.object(app, "_run_action") as run:
             app._handle_modal_key(10)
         run.assert_not_called()
-        self.assertIsNotNone(app.modal)
+        assert app.modal is not None
         self.assertIn("nearest supported is 800", app.modal["error"])
 
     def test_quit_during_a_write_is_deferred_and_logged(self):
@@ -261,12 +267,14 @@ class TuiHelperTests(unittest.TestCase):
         self.assertEqual(tui.parse_custom_dpi("800"), (800, None))
         value, error = tui.parse_custom_dpi("805")
         self.assertIsNone(value)
+        assert error is not None
         self.assertIn("nearest supported is 800", error)
         value, error = tui.parse_custom_dpi("12000")
         self.assertIsNone(value)
         self.assertIsNotNone(error)
         value, error = tui.parse_custom_dpi("nope")
         self.assertIsNone(value)
+        assert error is not None
         self.assertIn("whole number", error)
 
     def test_color_normalization(self):
@@ -274,6 +282,7 @@ class TuiHelperTests(unittest.TestCase):
         self.assertEqual(tui.normalize_color("00ff00"), ("#00ff00", None))
         value, error = tui.normalize_color("#00ff0")
         self.assertIsNone(value)
+        assert error is not None
         self.assertIn("#RRGGBB", error)
 
     def test_dpi_candidates_merge_capabilities_and_live_stages(self):

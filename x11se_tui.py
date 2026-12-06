@@ -13,6 +13,7 @@ import queue
 import textwrap
 import threading
 import time
+from collections.abc import Mapping
 from typing import Any, Protocol
 
 import x11se_mouse as mouse
@@ -108,7 +109,7 @@ def battery_bar(level: int | None) -> str:
     return "[" + "#" * filled + "-" * (10 - filled) + "]"
 
 
-def dpi_candidates(capabilities: dict[str, Any] | None, status: dict[str, Any] | None) -> list[int]:
+def dpi_candidates(capabilities: Mapping[str, Any] | None, status: dict[str, Any] | None) -> list[int]:
     values: list[int] = []
     for source in (capabilities or {}).get("defaultPresets") or []:
         if isinstance(source, int):
@@ -226,6 +227,8 @@ def _render_rows(rows: list[tuple[str, str, str, str]], width: int) -> list[str]
 
 def error_hint(payload: dict[str, Any] | None) -> str | None:
     code = (payload or {}).get("errorCode")
+    if not isinstance(code, str):
+        return None
     return {
         "mouse_not_found": "Check the receiver/cable, the udev rule, and session or group access.",
         "permission_denied": "Install the udev rule or join the x11se-mouse group, then log in again.",
@@ -317,7 +320,7 @@ class App:
         self.lighting: dict[str, Any] | None = None
         self.presets: list[int] | None = None
         self.devices: dict[str, Any] | None = None
-        self.capabilities: dict[str, Any] | None = None
+        self.capabilities: Mapping[str, Any] | None = None
         self.logs: list[tuple[str, str, str]] = []
         self.logged_warnings: set[str] = set()
         self.modal: dict[str, Any] | None = None
@@ -461,8 +464,8 @@ class App:
                 result["lighting_error"] = error
         try:
             result["devices"] = self.backend.devices()
-        except BaseException:  # noqa: BLE001 - keep the status refresh useful
-            pass
+        except BaseException as error:  # noqa: BLE001 - keep the status refresh useful
+            result["devices_error"] = error
         return result
 
     def _refresh(self, auto: bool) -> None:
@@ -528,6 +531,8 @@ class App:
         if result.get("lighting_error") is not None:
             self._log_warning_once("lighting", f"Lighting unavailable: {_error_text(result['lighting_error'])}")
         self.devices = result.get("devices", self.devices)
+        if result.get("devices_error") is not None:
+            self._log_warning_once("devices", f"Could not refresh devices: {_error_text(result['devices_error'])}")
 
         changes = []
         if old.get("connected") != status.get("connected"):
@@ -680,10 +685,9 @@ class App:
                 if character == "#":
                     modal["text"] = "#"
                     modal["error"] = ""
-                elif character.lower() in "0123456789abcdef":
-                    if len(modal["text"]) < 7:
-                        modal["text"] += character
-                        modal["error"] = ""
+                elif character.lower() in "0123456789abcdef" and len(modal["text"]) < 7:
+                    modal["text"] += character
+                    modal["error"] = ""
             return
 
     # -------------------------------------------------------------- modal opening
@@ -814,14 +818,14 @@ class App:
         if not self.modal:
             return
         value, error = parse_custom_dpi(self.modal.get("text", ""))
-        if error:
+        if value is None:
             self.modal["error"] = error
             return
         self._run_action("dpi", lambda: self.backend.set_dpi(value))
 
     def _apply_color(self, text: str) -> None:
         value, error = normalize_color(text)
-        if error:
+        if value is None:
             if self.modal is not None:
                 self.modal["error"] = error
             return
@@ -1018,8 +1022,7 @@ class App:
             return
 
         if kind == "list":
-            if modal["index"] < modal["offset"]:
-                modal["offset"] = modal["index"]
+            modal["offset"] = min(modal["offset"], modal["index"])
             line_count = 4  # info, blank, blank, hint
             max_items = max(1, rows - 4 - line_count)
             if modal["index"] >= modal["offset"] + max_items:

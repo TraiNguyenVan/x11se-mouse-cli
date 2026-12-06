@@ -1,24 +1,25 @@
-import sys
-import errno
-import io
-import json
 import contextlib
-import unittest
+import errno
 import importlib.machinery
 import importlib.util
-import tempfile
+import io
+import json
 import os
-from types import SimpleNamespace
-from unittest.mock import patch, mock_open
+import sys
+import tempfile
+import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import mock_open, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import x11se_mouse as mouse
 import hid_discovery
+import x11se_mouse as mouse
 from model_catalog import X11SE, X11SE_BLUETOOTH, X11SE_WIRED
 
 loader = importlib.machinery.SourceFileLoader("x11se_cli", str(Path(__file__).resolve().parents[1] / "bin/x11se-mouse"))
 spec = importlib.util.spec_from_loader(loader.name, loader)
+assert spec is not None
 cli = importlib.util.module_from_spec(spec)
 loader.exec_module(cli)
 
@@ -51,9 +52,9 @@ class ProtocolTests(unittest.TestCase):
 
     def test_lighting_rejects_bad_checksum(self):
         report = bytearray.fromhex("050f010004a8ff00ff010402ae0000")
-        with patch.object(mouse, "read_receiver_feature", return_value=report):
-            with self.assertRaises(mouse.MouseError) as caught:
-                mouse.read_lighting(42)
+        with patch.object(mouse, "read_receiver_feature", return_value=report), \
+             self.assertRaises(mouse.MouseError) as caught:
+            mouse.read_lighting(42)
         self.assertEqual(caught.exception.code, "invalid_lighting_report")
 
     def test_lighting_power_preserves_color_and_shared_settings(self):
@@ -83,9 +84,8 @@ class ProtocolTests(unittest.TestCase):
         send.assert_not_called()
 
     def test_lighting_writes_never_accept_invalid_color(self):
-        with patch.object(mouse, "send_feature") as send:
-            with self.assertRaises(ValueError):
-                mouse.set_lighting_color(42, "#00000z")
+        with patch.object(mouse, "send_feature") as send, self.assertRaises(ValueError):
+            mouse.set_lighting_color(42, "#00000z")
         send.assert_not_called()
 
     def test_lighting_refuses_unverified_wired_transport(self):
@@ -324,13 +324,14 @@ class ProtocolTests(unittest.TestCase):
             unsafe = root / "unsafe"
             unsafe.mkdir(mode=0o777)
             unsafe.chmod(0o777)
-            with patch.object(cli, "presets_path", return_value=unsafe / path.name):
-                with self.assertRaises(PermissionError): cli.save_presets(X11SE["defaultPresets"])
+            with patch.object(cli, "presets_path", return_value=unsafe / path.name), \
+                 self.assertRaises(PermissionError):
+                cli.save_presets(X11SE["defaultPresets"])
             self.assertFalse((unsafe / path.name).exists())
             link = root / "link"
             link.symlink_to(unsafe, target_is_directory=True)
-            with patch.object(cli, "presets_path", return_value=link / path.name):
-                with self.assertRaises(OSError): cli.save_presets(X11SE["defaultPresets"])
+            with patch.object(cli, "presets_path", return_value=link / path.name), self.assertRaises(OSError):
+                cli.save_presets(X11SE["defaultPresets"])
 
     def test_presets_entry_swap_does_not_write_target(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
@@ -377,9 +378,12 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(mouse.encode_dpi(800), (0x12, 0, False, False))
         self.assertEqual(mouse.encode_dpi(22000)[2:], (True, False))
         packet = self.report()
-        self.assertEqual(mouse.decode_dpi_report(packet)["dpi"], 800)
+        original = mouse.decode_dpi_report(packet)
+        assert original is not None
+        self.assertEqual(original["dpi"], 800)
         changed = mouse.update_dpi_report(packet, 1600)
         info = mouse.decode_dpi_report(changed)
+        assert info is not None
         self.assertEqual(info["dpi"], 1600)
         self.assertEqual(info["stage"], 1)
         self.assertEqual(changed[25:50], packet[25:50])
@@ -404,9 +408,8 @@ class ProtocolTests(unittest.TestCase):
              patch.object(mouse, "send_feature"), \
              patch.object(mouse, "wait_for_command_confirmation"), \
              patch.object(mouse, "read_feature", return_value=mouse.encode_polling_report(250)), \
-             patch.object(mouse.time, "sleep"):
-            with self.assertRaisesRegex(mouse.MouseError, "reported 250 Hz"):
-                mouse.set_polling(1, 500)
+             patch.object(mouse.time, "sleep"), self.assertRaisesRegex(mouse.MouseError, "reported 250 Hz"):
+            mouse.set_polling(1, 500)
 
     def test_common_dpi_presets_round_trip_exactly(self):
         for dpi in mouse.COMMON_DPI_PRESETS:

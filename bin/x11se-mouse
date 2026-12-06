@@ -300,7 +300,7 @@ def watch_bluetooth(device: str | None, path: str, debug: bool = False) -> None:
                 for key in ("dpi", "stage", "stages", "lightColor", "lightPower"):
                     if cached.get(key) is not None and status.get(key) is None:
                         status[key] = cached[key]
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - report failures as watch events
                 mouse.json_line(mouse.device_error_status(error, "watch_bluetooth"))
                 if debug:
                     traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
@@ -381,7 +381,7 @@ def watch(device: str | None, debug: bool = False) -> int:
                     if warnings:
                         status["warnings"] = warnings
                     mouse.json_line(status)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - report failures and resume watching
             mouse.json_line(mouse.device_error_status(error, "watch_events"))
             if debug:
                 traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
@@ -468,7 +468,7 @@ def launch_tui(device: str | None, debug: bool = False) -> int:
         return x11se_tui.run(TuiBackend(device))
     except KeyboardInterrupt:
         return 130
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - restore the terminal and report startup failures
         if debug:
             traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
         print(f"Could not start the TUI: {error}", file=sys.stderr)
@@ -624,7 +624,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         finally:
             os.close(fd)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - preserve command error output and exit status
         result = {"ok": False, **mouse.device_error_status(error, args.command)}
         if args.debug:
             traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)

@@ -1,7 +1,6 @@
 """X11SE receiver protocol and HID access. Importable without a device for tests."""
 from __future__ import annotations
 
-import array
 import contextlib
 import errno
 import fcntl
@@ -12,6 +11,7 @@ import select
 import struct
 import subprocess
 import time
+from collections.abc import Mapping
 from typing import Any
 
 import hid_discovery
@@ -242,8 +242,11 @@ def bluetooth_gatt_write_and_verify(address: str, payload: bytes | bytearray, ex
             env={**os.environ, "LC_ALL": "C", "TERM": "dumb", "INPUTRC": "/dev/null"},
         ) as ctl:
             try:
-                ctl.stdin.write(f"menu gatt\nselect-attribute {fee4}\nnotify on\n".encode("ascii"))
-                fd = ctl.stdout.fileno()
+                stdin, stdout = ctl.stdin, ctl.stdout
+                if stdin is None or stdout is None:
+                    raise OSError("Could not open bluetoothctl pipes")
+                stdin.write(f"menu gatt\nselect-attribute {fee4}\nnotify on\n".encode("ascii"))
+                fd = stdout.fileno()
                 for line in bluetoothctl_output(fd, timeout):
                     if line.endswith(b"Notify started"):
                         break
@@ -280,13 +283,14 @@ def bluetooth_gatt_write_and_verify(address: str, payload: bytes | bytearray, ex
                      details={"report_id": f"0x{expected_report_id:02x}"})
 
 
-def bluetooth_build_dpi_report(value: int, cached: dict | None = None) -> tuple[bytearray, int, list[int]]:
-    stages = list((cached and cached.get("stages")) or [400, 800, 1600, 2400, 3200, 5000])
+def bluetooth_build_dpi_report(value: int, cached: Mapping[str, Any] | None = None) -> tuple[bytearray, int, list[int]]:
+    cached = cached or {}
+    stages: list[int] = list(cached.get("stages") or [400, 800, 1600, 2400, 3200, 5000])
     while len(stages) < 6:
         stages.append(1000)
     stages = stages[:6]
 
-    stage = (cached and cached.get("stage")) or 2
+    stage: int = cached.get("stage") or 2
     if not (1 <= stage <= 6):
         stage = 2
     stages[stage - 1] = value
@@ -315,7 +319,7 @@ def bluetooth_build_dpi_report(value: int, cached: dict | None = None) -> tuple[
     return buf, stage, stages
 
 
-def bluetooth_set_dpi(device: str, value: int, cached: dict | None = None) -> dict[str, Any]:
+def bluetooth_set_dpi(device: str, value: int, cached: Mapping[str, Any] | None = None) -> dict[str, Any]:
     address = hid_discovery.bluetooth_address(device)
     if not address:
         raise MouseError("Bluetooth address could not be resolved", code="bluetooth_address_missing")
@@ -331,19 +335,19 @@ def bluetooth_set_dpi(device: str, value: int, cached: dict | None = None) -> di
     }
 
 
-def bluetooth_build_lighting_report(color: str | None = None, power: str | None = None, cached: dict | None = None) -> bytearray:
+def bluetooth_build_lighting_report(color: str | None = None, power: str | None = None,
+                                    cached: Mapping[str, Any] | None = None) -> bytearray:
+    cached = cached or {}
     buf = bytearray(15)
     buf[0] = 0x05
     buf[1] = 0x0f
     buf[2] = 0x01
-    current_power = power or (cached and cached.get("lightPower")) or "on"
+    current_power = power or cached.get("lightPower") or "on"
     buf[3] = 0x10 if current_power == "on" else 0x00
     buf[4] = 0x03
     buf[5] = 0xa8
-    hex_col = color or (cached and cached.get("lightColor")) or "#00ff00"
-    if hex_col.startswith("#"):
-        hex_col = hex_col[1:]
-    rgb = bytes.fromhex(hex_col)
+    hex_col = color or cached.get("lightColor") or "#00ff00"
+    rgb = bytes.fromhex(hex_col.removeprefix("#"))
     buf[6:9] = rgb
     buf[9] = 0x01
     buf[10] = 0x04
@@ -351,7 +355,7 @@ def bluetooth_build_lighting_report(color: str | None = None, power: str | None 
     return buf
 
 
-def bluetooth_set_lighting_color(device: str, color: str, cached: dict | None = None) -> dict[str, Any]:
+def bluetooth_set_lighting_color(device: str, color: str, cached: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if len(color) != 7 or color[0] != "#" or any(c not in "0123456789abcdefABCDEF" for c in color[1:]):
         raise ValueError("LED color must be a six-digit hexadecimal color")
     address = hid_discovery.bluetooth_address(device)
@@ -363,7 +367,7 @@ def bluetooth_set_lighting_color(device: str, color: str, cached: dict | None = 
     return {"color": color.lower(), "verified": True}
 
 
-def bluetooth_set_lighting_power(device: str, power: str, cached: dict | None = None) -> dict[str, Any]:
+def bluetooth_set_lighting_power(device: str, power: str, cached: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if power not in ("on", "off"):
         raise ValueError("LED power must be on or off")
     address = hid_discovery.bluetooth_address(device)
@@ -421,7 +425,8 @@ def read_feature(fd: int, report_id: int, length: int, profile: int = 1) -> byte
 
 def read_wired_feature(fd: int, report_id: int, length: int, profile: int = 1) -> bytearray:
     # The vendor retries stalled read requests; never retry settings writes here.
-    for attempt in range(5):
+    retries_left = 4
+    while True:
         try:
             report = read_feature(fd, report_id, length, profile)
             if (report[0] != report_id or report[1] != length or
@@ -430,19 +435,22 @@ def read_wired_feature(fd: int, report_id: int, length: int, profile: int = 1) -
                 raise MouseError("Unexpected wired feature report", code="invalid_wired_report")
             return report
         except MouseError as error:
-            if (error.details.get("errno") != errno.EPIPE and error.code != "invalid_wired_report") or attempt == 4:
+            if not retries_left or (error.details.get("errno") != errno.EPIPE and error.code != "invalid_wired_report"):
                 raise
+            retries_left -= 1
             time.sleep(0.5)
 
 
 def read_receiver_feature(fd: int, report_id: int, length: int) -> bytearray:
     # The receiver may briefly deny reads immediately after switching from USB.
-    for attempt in range(3):
+    retries_left = 2
+    while True:
         try:
             return read_feature(fd, report_id, length)
         except MouseError as error:
-            if error.code != "hid_read_denied" or attempt == 2:
+            if error.code != "hid_read_denied" or not retries_left:
                 raise
+            retries_left -= 1
             time.sleep(0.5)
 
 
