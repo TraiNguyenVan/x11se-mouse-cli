@@ -2,7 +2,7 @@
 
 Guidance, safety rules, and protocol invariants for AI coding agents working on `x11se-mouse`. Edit this file but never bloat it; keep under 100 lines.
 
-Purpose: Standalone CLI driver for the Attack Shark X11SE mouse. Raw HID over 2.4 GHz receiver or USB cable; Bluetooth battery status via BlueZ and GATT settings writes (DPI/lighting) with FEE4 notification readback.
+Purpose: Standalone CLI driver for the Attack Shark X11SE mouse, with a curses dashboard when no command is given. Raw HID over 2.4 GHz receiver or USB cable; Bluetooth battery status via BlueZ and GATT settings writes (DPI/lighting) with FEE4 notification readback.
 
 ## Hardware Safety Guardrails
 
@@ -10,6 +10,7 @@ Purpose: Standalone CLI driver for the Attack Shark X11SE mouse. Raw HID over 2.
 2. **Mandatory readback verification**: all setting writes (DPI, polling rate, lighting) must verify state via readback before reporting success. Feature readback is the definitive source of truth.
 3. **Transaction serialization via `protocol_lock`**: run HID operations under `protocol_lock()`; lock file is `/run/user/<uid>/x11se-mouse-<uid>.lock`, falling back to `/tmp/x11se-mouse-<uid>.lock`. Prevents races between CLI and background `watch`.
 4. **Standard library only**: Python 3.10+ stdlib only; no external pip packages.
+5. **TUI delegates, never drives HID directly**: `x11se_tui.py` is presentation only. All TUI actions dispatch through the CLI handlers in `bin/x11se-mouse` so transport routing, serialization, and readback verification stay single-sourced.
 
 ## Protocol & Hardware Invariants
 
@@ -25,8 +26,10 @@ Run the device-free unit test suite (must pass 100%, 0 failures):
 
 ```sh
 python3 -m unittest discover -s tests -v
+./bin/x11se-mouse --help         # TUI is listed as a command
 ./bin/x11se-mouse devices      # device detection, no HID commands
 ./bin/x11se-mouse capabilities   # capabilities descriptor, no hardware access
+./bin/x11se-mouse | cat          # non-TTY: help text and exit status 2
 ```
 
 New-model guidance: see DEVELOPING.md.

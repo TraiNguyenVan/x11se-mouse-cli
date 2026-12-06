@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
-import contextlib
 import secrets
 import stat
 import sys
@@ -17,19 +18,24 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_DIR))
 
 import x11se_mouse as mouse
+import x11se_tui
 from model_catalog import X11SE, X11SE_BLUETOOTH, X11SE_WIRED
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="x11se-mouse", description="Read and tune an Attack Shark X11SE mouse")
+    parser = argparse.ArgumentParser(
+        prog="x11se-mouse",
+        description="Read and tune an Attack Shark X11SE mouse; with no command, launch the interactive TUI")
     parser.add_argument("--device", help="use a specific hidraw device (default: discover interface 02)")
     parser.add_argument("--debug", action="store_true", help="print Python tracebacks for CLI and watcher errors")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=False)
 
     def add_debug_option(command_parser: argparse.ArgumentParser) -> None:
         command_parser.add_argument("--debug", action="store_true", default=argparse.SUPPRESS,
                                     help="print Python tracebacks for errors")
 
+    tui_parser = commands.add_parser("tui", help="launch the interactive terminal dashboard")
+    add_debug_option(tui_parser)
     commands.add_parser("capabilities", help="print X11SE model capabilities as JSON")
     commands.add_parser("devices", help="detect receiver and wired interfaces without sending HID commands")
     commands.add_parser("probe-wired", help="read the wired device version using the vendor read handshake")
@@ -384,8 +390,96 @@ def watch(device: str | None, debug: bool = False) -> int:
         time.sleep(1)
 
 
+def _is_interactive_terminal() -> bool:
+    return bool(getattr(sys.stdin, "isatty", lambda: False)()) and bool(
+        getattr(sys.stdout, "isatty", lambda: False)())
+
+
+def run_cli_json(argv: list[str]) -> tuple[int, dict]:
+    """Run one CLI command in-process and return its exit code and JSON payload."""
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        code = main(argv)
+    lines = output.getvalue().strip().splitlines()
+    if not lines:
+        return code, {}
+    try:
+        return code, json.loads(lines[-1])
+    except json.JSONDecodeError:
+        return code, {"ok": False, "error": output.getvalue().strip(),
+                      "errorCode": "invalid_cli_output"}
+
+
+class TuiBackend:
+    """Adapter that routes TUI actions through the existing verified CLI handlers."""
+
+    def __init__(self, device: str | None = None, runner=None):
+        self.device = device
+        self.runner = runner or run_cli_json
+
+    def _run(self, *argv: str) -> tuple[int, dict]:
+        args = ["--device", self.device, *argv] if self.device else list(argv)
+        return self.runner(args)
+
+    def _payload(self, *argv: str) -> dict:
+        return self._run(*argv)[1]
+
+    def _action(self, *argv: str) -> dict:
+        code, payload = self._run(*argv)
+        if code != 0 or payload.get("ok") is False:
+            raise x11se_tui.ActionError(payload)
+        return payload
+
+    def capabilities(self) -> dict:
+        return self._payload("capabilities")
+
+    def devices(self) -> dict:
+        return self._payload("devices")
+
+    def status(self) -> dict:
+        return self._payload("status", "--json")
+
+    def lighting(self) -> dict:
+        return self._action("get-lighting")
+
+    def presets(self) -> list[int] | None:
+        return self._action("get-presets").get("presets")
+
+    def set_dpi(self, value: int) -> dict:
+        return self._action("set-dpi", str(value))
+
+    def set_polling(self, value: int) -> dict:
+        return self._action("set-polling", str(value))
+
+    def set_light_color(self, value: str) -> dict:
+        return self._action("set-light-color", value)
+
+    def set_light_power(self, value: str) -> dict:
+        return self._action("set-light-power", value)
+
+
+def launch_tui(device: str | None, debug: bool = False) -> int:
+    if not _is_interactive_terminal():
+        print("No command given and stdin/stdout is not a terminal; run --help or pass a command.",
+              file=sys.stderr)
+        build_parser().print_help(sys.stderr)
+        return 2
+    try:
+        return x11se_tui.run(TuiBackend(device))
+    except KeyboardInterrupt:
+        return 130
+    except Exception as error:
+        if debug:
+            traceback.print_exception(type(error), error, error.__traceback__, file=sys.stderr)
+        print(f"Could not start the TUI: {error}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command in (None, "tui"):
+        return launch_tui(args.device, args.debug)
     try:
         if args.command == "capabilities":
             print(json.dumps(X11SE, separators=(",", ":")))
