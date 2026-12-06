@@ -4,7 +4,13 @@ X11SE Mouse CLI opens an interactive terminal dashboard for the Attack Shark X11
 
 ## Quick start
 
-After [installing](#install) and connecting your mouse, run this in a terminal to open the dashboard.
+Install with one command. See [Install](#install) for details and options.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh | bash
+```
+
+Connect your mouse, then run this in a terminal to open the dashboard.
 
 ```sh
 x11se-mouse
@@ -38,11 +44,7 @@ The dashboard refreshes every 5 seconds over USB or the 2.4 GHz receiver and eve
 
 ## Install
 
-One command installs the CLI into `~/.local/share/x11se-mouse-cli`, links `x11se-mouse` into `~/.local/bin`, and sets up the USB udev rule and the `x11se-mouse` group with `sudo`.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh | bash
-```
+The installer puts the CLI in `~/.local/share/x11se-mouse-cli`, links `x11se-mouse` into `~/.local/bin`, and sets up the USB udev rule and the `x11se-mouse` group with `sudo`.
 
 To read the script before running it:
 
@@ -52,7 +54,7 @@ less install.sh
 bash install.sh
 ```
 
-Re-run the same command to update. Flags go after `bash -s --`:
+Re-run the [Quick start](#quick-start) install command to update. Flags go after `bash -s --`:
 
 ```sh
 # show the plan without changing anything
