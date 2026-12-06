@@ -1,6 +1,40 @@
 # X11SE Mouse CLI
 
-A command-line tool for tuning the Attack Shark X11SE on Linux. It uses Python 3.10+ and the standard library.
+X11SE Mouse CLI opens an interactive terminal dashboard for the Attack Shark X11SE on Linux. Check the connection and battery level, see the current settings, and adjust DPI, polling rate, and lighting as supported by your connection. It uses Python 3.10+ and the standard library.
+
+## Quick start
+
+After [installing](#install) and connecting your mouse, run this in a terminal to open the dashboard.
+
+```sh
+x11se-mouse
+```
+
+You can also run `x11se-mouse tui` to open it explicitly. From a checkout, run `./bin/x11se-mouse`.
+
+## Dashboard controls
+
+Use the arrow keys to move through a menu, Enter to select, and Esc to close it.
+
+| Key | Action |
+| --- | --- |
+| `d` | Set the active DPI. Pick a verified value or press `t` in the picker to enter a custom value. |
+| `p` | Set the polling rate to 125, 250, 500, or 1000 Hz |
+| `c` | Set the LED color from a palette or a `#RRGGBB` value |
+| `o` | Toggle the LED on or off |
+| `a` | Apply one of the seven saved DPI presets |
+| `v` | Show detected devices and model capabilities |
+| `r` | Refresh status now |
+| `?` | Toggle help |
+| `q` | Quit |
+
+The dashboard refreshes every 5 seconds over USB or the 2.4 GHz receiver and every 30 seconds over Bluetooth. It reads settings back before reporting a successful change. Quitting waits for any in-progress write to finish.
+
+| Connection | DPI | Polling rate | Lighting |
+| --- | --- | --- | --- |
+| USB cable | Yes | Yes | — |
+| 2.4 GHz receiver | Yes | Yes | Yes |
+| Bluetooth | Yes | Fixed by hardware (about 125 Hz) | Yes |
 
 ## Install
 
@@ -73,7 +107,9 @@ mkdir -p ~/.local/bin
 ln -s "$PWD/bin/x11se-mouse" ~/.local/bin/x11se-mouse
 ```
 
-## Commands
+## Command-line reference
+
+Use these commands for scripts or one-off operations.
 
 ```sh
 x11se-mouse devices
@@ -85,31 +121,9 @@ x11se-mouse set-light-color '#ff0000'
 x11se-mouse set-light-power off
 ```
 
-From an uninstalled checkout, use `./bin/x11se-mouse` instead.
+From an uninstalled checkout, use `./bin/x11se-mouse`. If either stdin or stdout is redirected away from a terminal, running `x11se-mouse` without a command prints help to stderr and exits with status 2.
 
-## Interactive TUI
-
-Run `x11se-mouse` with no command (or explicitly `x11se-mouse tui`) in a terminal to open the dashboard. From a checkout, use `./bin/x11se-mouse`.
-
-| Key | Action |
-| --- | --- |
-| `d` | Set the active DPI: pick a verified value or type a custom one |
-| `p` | Set the polling rate to 125, 250, 500, or 1000 Hz |
-| `c` | Set the LED color from a palette or a `#RRGGBB` value |
-| `o` | Toggle the LED on or off |
-| `a` | Apply one of the seven saved DPI presets |
-| `v` | Show detected devices and model capabilities |
-| `r` | Refresh status now |
-| `?` | Toggle help |
-| `q` | Quit |
-
-The dashboard refreshes every 5 seconds over USB/receiver and every 30 seconds over Bluetooth. Every TUI setting change uses the same verified CLI path, and quitting waits for an in-flight write to finish. If stdin/stdout is not a terminal, no-argument invocations print help and exit with status 2.
-
-| Connection | DPI | Polling rate | Lighting |
-| --- | --- | --- | --- |
-| USB cable | Yes | Yes | — |
-| 2.4 GHz receiver | Yes | Yes | Yes |
-| Bluetooth | Yes | Fixed by hardware (about 125 Hz) | Yes |
+## Configuration and storage
 
 Saved presets live in `$XDG_CONFIG_HOME/x11se-mouse/presets.json` (default `~/.config/x11se-mouse/presets.json`). Cached status lives in `$XDG_STATE_HOME/x11se-mouse/status.json` (default `~/.local/state/x11se-mouse/status.json`).
 
