@@ -94,8 +94,12 @@ def status_once(device: str | None) -> dict:
         os.close(fd)
 
 
+DEFAULT_STATE_HOME = ".local/state"
+DEFAULT_CONFIG_HOME = ".config"
+
+
 def cache_path() -> Path:
-    state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / DEFAULT_STATE_HOME)
     return state_home / "x11se-mouse" / "status.json"
 
 
@@ -130,8 +134,24 @@ def secure_directory(path: Path, private: bool):
         os.close(fd)
 
 
+@contextlib.contextmanager
+def storage_directory(path: Path, xdg_variable: str, default_home: str, *, private: bool):
+    with contextlib.ExitStack() as stack:
+        try:
+            opened = stack.enter_context(secure_directory(path, private))
+        except PermissionError:
+            if os.environ.get(xdg_variable):
+                raise
+            home = Path.home()
+            if path.parent != home / default_home / "x11se-mouse":
+                raise
+            fallback = home / ".x11se-mouse" / path.name
+            opened = stack.enter_context(secure_directory(fallback, private=True))
+        yield opened
+
+
 def cache_directory():
-    return secure_directory(cache_path(), private=True)
+    return storage_directory(cache_path(), "XDG_STATE_HOME", DEFAULT_STATE_HOME, private=True)
 
 
 def check_cache_file(fd: int, name: str) -> None:
@@ -193,8 +213,12 @@ def save_cached_status(status: dict) -> None:
 
 
 def presets_path() -> Path:
-    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / DEFAULT_CONFIG_HOME)
     return config_home / "x11se-mouse" / "presets.json"
+
+
+def presets_directory():
+    return storage_directory(presets_path(), "XDG_CONFIG_HOME", DEFAULT_CONFIG_HOME, private=False)
 
 
 def valid_presets(values) -> bool:
@@ -206,7 +230,7 @@ def valid_presets(values) -> bool:
 
 def load_presets():
     try:
-        with secure_directory(presets_path(), private=False) as (directory, name):
+        with presets_directory() as (directory, name):
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
             try:
                 info = os.fstat(fd)
@@ -228,7 +252,7 @@ def load_presets():
 def save_presets(values):
     if not valid_presets(values):
         raise ValueError("DPI presets must be seven distinct supported values")
-    with secure_directory(presets_path(), private=False) as (directory, name):
+    with presets_directory() as (directory, name):
         try:
             check_cache_file(directory, name)
         except FileNotFoundError:
@@ -406,7 +430,10 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"ok": True}))
             return 0
         if args.command == "watch":
-            return watch(args.device, args.debug)
+            try:
+                return watch(args.device, args.debug)
+            except KeyboardInterrupt:
+                return 130
         if args.command == "status":
             result = status_once(args.device)
             if args.json:

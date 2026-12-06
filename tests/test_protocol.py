@@ -1,4 +1,5 @@
 import sys
+import errno
 import io
 import json
 import contextlib
@@ -23,6 +24,21 @@ loader.exec_module(cli)
 
 
 class ProtocolTests(unittest.TestCase):
+    def setUp(self):
+        # The storage checks require trusted parent directories, including the test root.
+        temporary = tempfile.TemporaryDirectory(dir=Path.home())
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        xdg_paths = patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "XDG_STATE_HOME": str(root / "state"),
+        })
+        xdg_paths.start()
+        self.addCleanup(xdg_paths.stop)
+        cache_warnings = patch.object(mouse, "CACHE_WARNINGS", [])
+        cache_warnings.start()
+        self.addCleanup(cache_warnings.stop)
+
     def test_lighting_color_write_preserves_shared_settings_and_verifies(self):
         original = bytearray.fromhex("050f010004a8ff00ff010402af0000")
         changed = bytearray.fromhex("050f010004a800ff00010401b00000")
@@ -157,6 +173,7 @@ class ProtocolTests(unittest.TestCase):
             target.write_text("unchanged")
             cache = root / "status.json"
             cache.write_text('{}')
+            cache.chmod(0o600)
             replace = os.replace
             def swap_before_replace(src, dst, **kwargs):
                 cache.unlink()
@@ -223,15 +240,75 @@ class ProtocolTests(unittest.TestCase):
     def test_presets_existing_file_round_trip(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
             path = Path(directory) / "x11se-mouse" / "presets.json"
-            path.parent.mkdir()
+            path.parent.mkdir(mode=0o700)
             values = X11SE["defaultPresets"]
             path.write_text(json.dumps(values))
+            path.chmod(0o600)
             with patch.object(cli, "presets_path", return_value=path):
                 self.assertEqual(cli.load_presets(), values)
                 changed = [450] + values[1:]
                 cli.save_presets(changed)
                 self.assertEqual(cli.load_presets(), changed)
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_unsafe_default_directories_use_private_mouse_storage(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
+            home = Path(directory)
+            for name in (".config", ".local"):
+                folder = home / name
+                folder.mkdir()
+                folder.chmod(0o775)
+            with patch.object(cli.Path, "home", return_value=home), patch.dict(os.environ, {
+                "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "",
+            }):
+                cli.save_presets(X11SE["defaultPresets"])
+                cli.save_cached_status({"battery": 55})
+                self.assertEqual(cli.load_presets(), X11SE["defaultPresets"])
+                self.assertEqual(cli.load_cached_status(), {"battery": 55})
+                self.assertEqual(cli.take_cache_warnings(), [])
+            private = home / ".x11se-mouse"
+            self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+            for name in ("presets.json", "status.json"):
+                self.assertEqual((private / name).stat().st_mode & 0o777, 0o600)
+            self.assertEqual(list((home / ".config").iterdir()), [])
+            self.assertEqual(list((home / ".local").iterdir()), [])
+
+    def test_default_directory_open_permission_denied_uses_fallback(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
+            home = Path(directory)
+            for name in (".config", ".local"):
+                (home / name).mkdir(mode=0o700)
+
+            open_file = os.open
+
+            def open_directory(path, *args, **kwargs):
+                if path in (".config", ".local"):
+                    raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+                return open_file(path, *args, **kwargs)
+
+            with patch.object(cli.Path, "home", return_value=home), patch.dict(os.environ, {
+                "XDG_CONFIG_HOME": "", "XDG_STATE_HOME": "",
+            }), patch.object(cli.os, "open", side_effect=open_directory):
+                cli.save_presets(X11SE["defaultPresets"])
+                cli.save_cached_status({"battery": 55})
+                self.assertEqual(cli.load_presets(), X11SE["defaultPresets"])
+                self.assertEqual(cli.load_cached_status(), {"battery": 55})
+                self.assertEqual(cli.take_cache_warnings(), [])
+
+    def test_unsafe_explicit_directory_does_not_use_fallback(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
+            home = Path(directory)
+            unsafe = home / "unsafe"
+            unsafe.mkdir()
+            unsafe.chmod(0o775)
+            with patch.object(cli.Path, "home", return_value=home), patch.dict(os.environ, {
+                "XDG_CONFIG_HOME": str(unsafe), "XDG_STATE_HOME": str(unsafe),
+            }):
+                with self.assertRaises(PermissionError):
+                    cli.save_presets(X11SE["defaultPresets"])
+                cli.save_cached_status({"battery": 55})
+                self.assertEqual(cli.take_cache_warnings()[0]["code"], "cache_unavailable")
+            self.assertFalse((home / ".x11se-mouse").exists())
 
     def test_presets_reject_symlinks_and_unsafe_directory(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as directory:
@@ -261,6 +338,7 @@ class ProtocolTests(unittest.TestCase):
             path = root / "x11se-presets.json"
             target = root / "victim"
             path.write_text("[]")
+            path.chmod(0o600)
             target.write_text("unchanged")
             replace = os.replace
             def swap(src, dst, **kwargs):
@@ -642,6 +720,22 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(cli.main(["set-light-color", "#ff0000"]), 0)
         set_color.assert_called_once()
         self.assertTrue(json.loads(output.getvalue())["ok"])
+
+    def test_watch_interrupt_closes_device_without_traceback(self):
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.object(mouse, "find_hidraw", return_value="/dev/hidraw2"), \
+             patch.object(mouse, "is_bluetooth", return_value=False), \
+             patch.object(mouse, "is_wired", return_value=False), \
+             patch.object(mouse, "open_device", return_value=(42, "/dev/hidraw2")), \
+             patch.object(cli, "load_cached_status", return_value={}), \
+             patch.object(mouse, "protocol_lock", side_effect=contextlib.nullcontext), \
+             patch.object(mouse, "drain_events", side_effect=KeyboardInterrupt), \
+             patch.object(cli.os, "close") as close, \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            self.assertEqual(cli.main(["watch", "--debug"]), 130)
+        close.assert_called_once_with(42)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(errors.getvalue(), "")
 
     def test_bluetooth_build_reports(self):
         dpi_report, stage, stages = mouse.bluetooth_build_dpi_report(1200)

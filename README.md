@@ -55,7 +55,9 @@ ln -s "$PWD/bin/x11se-mouse" ~/.local/bin/x11se-mouse
 | 2.4 GHz receiver | Yes | Yes | Yes |
 | Bluetooth | Yes | Fixed by hardware (about 125 Hz) | Yes |
 
-Saved presets live in `$XDG_CONFIG_HOME/x11se-mouse/presets.json` (default `~/.config/x11se-mouse/presets.json`). Cached status lives in `$XDG_STATE_HOME/x11se-mouse/status.json` (default `~/.local/state/x11se-mouse/status.json`). To reuse an existing preset file, copy it to the new config path.
+Saved presets live in `$XDG_CONFIG_HOME/x11se-mouse/presets.json` (default `~/.config/x11se-mouse/presets.json`). Cached status lives in `$XDG_STATE_HOME/x11se-mouse/status.json` (default `~/.local/state/x11se-mouse/status.json`).
+
+If the CLI is denied permission to open a default directory, or the directory fails an ownership or permission check, the CLI uses the private `~/.x11se-mouse` folder for the affected file. Explicit XDG paths must pass the checks. If you restore the default directory's permissions, it takes precedence again. To keep using presets you saved in the fallback folder, copy `presets.json` to the default config path.
 
 ## Remove
 
