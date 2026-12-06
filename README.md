@@ -2,14 +2,50 @@
 
 A command-line tool for tuning the Attack Shark X11SE on Linux. It uses Python 3.10+ and the standard library.
 
-## Install on Debian
+## Install
+
+One command installs the CLI into `~/.local/share/x11se-mouse-cli`, links `x11se-mouse` into `~/.local/bin`, and sets up the USB udev rule and the `x11se-mouse` group with `sudo`.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh | bash
+```
+
+To read the script before running it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh -o install.sh
+less install.sh
+bash install.sh
+```
+
+Re-run the same command to update. Flags go after `bash -s --`:
+
+```sh
+# show the plan without changing anything
+curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh | bash -s -- --dry-run
+
+# install a pinned tag, branch, or commit
+curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh | bash -s -- --ref v0.1.0
+
+# Bluetooth only: skip the USB udev rule and group
+curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh | bash -s -- --no-udev
+
+# never call apt-get
+curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh | bash -s -- --no-deps
+```
+
+The installer checks for Python 3.10+, `udevadm`, and BlueZ, and on Debian or Ubuntu offers to install missing packages with `apt-get`. It refuses to run as root: `sudo` is used only for the udev rule and group. If `~/.local/bin` is not on your `PATH`, it prints the line to add.
+
+## Install from a checkout
 
 ```sh
 sudo apt install git python3 udev
 git clone https://github.com/TraiNguyenVan/x11se-mouse-cli.git
 cd x11se-mouse-cli
-./bin/x11se-mouse --help
+./install.sh
 ```
+
+Running `install.sh` from a checkout uses the local files instead of downloading them. For the manual route, use `./bin/x11se-mouse --help` and install the udev rule directly.
 
 For **USB cable or 2.4 GHz receiver**, install the udev rule and reconnect the cable or receiver.
 
@@ -30,7 +66,7 @@ For **Bluetooth**, install BlueZ and ensure its service is running. Pair and con
 sudo apt install bluez systemd
 ```
 
-To call `x11se-mouse` from anywhere, optionally create a symlink from the checkout. Keep the checkout in place and use a shell with `~/.local/bin` on its PATH.
+To call `x11se-mouse` from anywhere without the installer, create a symlink from the checkout. Keep the checkout in place and use a shell with `~/.local/bin` on its PATH.
 
 ```sh
 mkdir -p ~/.local/bin
@@ -40,14 +76,16 @@ ln -s "$PWD/bin/x11se-mouse" ~/.local/bin/x11se-mouse
 ## Commands
 
 ```sh
-./bin/x11se-mouse devices
-./bin/x11se-mouse status
-./bin/x11se-mouse status --json
-./bin/x11se-mouse set-dpi 800
-./bin/x11se-mouse set-polling 500
-./bin/x11se-mouse set-light-color '#ff0000'
-./bin/x11se-mouse set-light-power off
+x11se-mouse devices
+x11se-mouse status
+x11se-mouse status --json
+x11se-mouse set-dpi 800
+x11se-mouse set-polling 500
+x11se-mouse set-light-color '#ff0000'
+x11se-mouse set-light-power off
 ```
+
+From an uninstalled checkout, use `./bin/x11se-mouse` instead.
 
 | Connection | DPI | Polling rate | Lighting |
 | --- | --- | --- | --- |
@@ -61,7 +99,13 @@ If the CLI is denied permission to open a default directory, or the directory fa
 
 ## Remove
 
-Remove the optional symlink and checkout. If you installed the USB rule, remove it and reconnect the cable or receiver after reloading udev.
+```sh
+curl -fsSL https://raw.githubusercontent.com/TraiNguyenVan/x11se-mouse-cli/main/install.sh | bash -s -- --uninstall
+```
+
+Add `--purge` to delete saved presets and cached status too. The `x11se-mouse` group is left in place; remove it with `sudo groupdel x11se-mouse`.
+
+To remove a manual checkout, delete the symlink and checkout. If you installed the USB rule, remove it and reconnect the cable or receiver after reloading udev.
 
 ```sh
 sudo rm /etc/udev/rules.d/70-x11se-hidraw.rules
