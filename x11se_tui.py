@@ -17,8 +17,6 @@ from typing import Any, Protocol
 
 import x11se_mouse as mouse
 
-REFRESH_SECONDS = 5.0
-BLUETOOTH_REFRESH_SECONDS = 30.0
 LOG_LIMIT = 200
 MIN_WIDTH = 60
 MIN_HEIGHT = 20
@@ -28,6 +26,19 @@ TRANSPORT_LABELS = {
     "wired": "USB cable",
     "bluetooth": "Bluetooth",
 }
+
+# (shortcut, menu label, one-line description)
+MENU_ITEMS = (
+    ("d", "DPI", "Choose a verified DPI value or type a custom one"),
+    ("p", "Polling", "Set the polling rate"),
+    ("c", "Color", "Set the LED color"),
+    ("o", "LED", "Toggle the LED on or off"),
+    ("a", "Presets", "Apply a saved DPI preset"),
+    ("v", "Devices", "Show detected devices and capabilities"),
+    ("r", "Refresh", "Read the current status now"),
+    ("?", "Help", "Show the key guide"),
+    ("q", "Quit", "Close the dashboard"),
+)
 
 PALETTE = (
     ("1", "red", "#ff0000"),
@@ -41,13 +52,16 @@ PALETTE = (
 )
 
 HELP_LINES = [
+    " Arrows/Tab move, Shift+Tab goes back, Enter selects",
+    " Esc closes a dialog, q quits",
+    "",
     " d  Set DPI: choose a verified preset or type a custom value",
     " p  Set polling rate: 125 / 250 / 500 / 1000 Hz",
     " c  Set LED color: quick palette or #RRGGBB",
     " o  Toggle LED on/off",
     " a  Apply one of the seven saved DPI presets",
     " v  Show detected devices and model capabilities",
-    " r  Refresh now            ?  Toggle this help            q  Quit",
+    " r  Refresh status now (no periodic refresh)",
     "",
     " Safety: every change is verified by reading the setting back from the mouse.",
     " USB: lighting unavailable.  Bluetooth: polling is fixed at about 125 Hz.",
@@ -135,12 +149,6 @@ def normalize_color(text: str) -> tuple[str | None, str | None]:
     if len(value) != 7 or any(character not in "0123456789abcdef" for character in value[1:]):
         return None, "Use #RRGGBB"
     return value, None
-
-
-def refresh_interval(status: dict[str, Any] | None) -> float:
-    if status and status.get("transport") == "bluetooth":
-        return BLUETOOTH_REFRESH_SECONDS
-    return REFRESH_SECONDS
 
 
 def active_device_path(devices: dict[str, Any] | None, transport: str | None) -> str | None:
@@ -303,9 +311,8 @@ def _error_text(error: BaseException | None) -> str:
 class App:
     """Curses application; only the main thread may touch curses."""
 
-    def __init__(self, backend: Backend, refresh_seconds: float | None = None):
+    def __init__(self, backend: Backend):
         self.backend = backend
-        self.refresh_seconds = refresh_seconds
         self.status: dict[str, Any] | None = None
         self.lighting: dict[str, Any] | None = None
         self.presets: list[int] | None = None
@@ -319,11 +326,13 @@ class App:
         self.busy_label = ""
         self.quit_requested = False
         self.quit_logged = False
-        self.next_refresh = time.monotonic()
+        self.focus = 0
+        self.status_time: str | None = None
         self.stdscr: Any = None
         self.box = {"tl": "┌", "tr": "┐", "bl": "└", "br": "┘", "h": "─", "v": "│"}
         self.attr_normal = 0
         self.attr_header = 0
+        self.attr_selected = curses.A_REVERSE
         self.attr_border = 0
         self.attr_title = 0
         self.attr_ok = 0
@@ -359,8 +368,6 @@ class App:
             self._drain_results()
             if self.quit_requested and not self.busy:
                 break
-            if not self.busy and time.monotonic() >= self.next_refresh:
-                self._refresh(auto=True)
             self._draw()
             key = stdscr.getch()
             if key == -1:
@@ -419,15 +426,8 @@ class App:
             self.busy_label = ""
             if error is not None:
                 self._log("error", f"{label} failed: {_error_text(error)}")
-                if label in ("bootstrap", "refresh:auto", "refresh:manual"):
-                    self.next_refresh = time.monotonic() + self._interval()
                 continue
             self._handle_result(label, result)
-
-    def _interval(self) -> float:
-        if self.refresh_seconds is not None:
-            return self.refresh_seconds
-        return refresh_interval(self.status)
 
     def _bootstrap_job(self) -> dict[str, Any]:
         result: dict[str, Any] = {"errors": []}
@@ -467,8 +467,7 @@ class App:
 
     def _refresh(self, auto: bool) -> None:
         label = "refresh:auto" if auto else "refresh:manual"
-        if self._submit(label, self._refresh_job):
-            self.next_refresh = time.monotonic() + self._interval() + 15
+        self._submit(label, self._refresh_job)
 
     # ------------------------------------------------------------- result routing
 
@@ -519,7 +518,6 @@ class App:
             self._log_warning_once("lighting", f"Lighting unavailable: {_error_text(result['lighting_error'])}")
         if self.presets:
             self._log("info", f"Loaded {len(self.presets)} saved DPI presets")
-        self.next_refresh = time.monotonic() + self._interval()
 
     def _handle_refresh(self, result: dict[str, Any], manual: bool) -> None:
         old = self.status or {}
@@ -544,10 +542,10 @@ class App:
             self._log("info", message)
         elif changes:
             self._log("info", "Changed: " + ", ".join(changes))
-        self.next_refresh = time.monotonic() + self._interval()
 
     def _apply_status(self, status: dict[str, Any]) -> None:
         self.status = status
+        self.status_time = time.strftime("%H:%M:%S")
         self._log_warnings(status.get("warnings"))
 
     def _remember_lighting(self, payload: dict[str, Any]) -> None:
@@ -589,23 +587,44 @@ class App:
         if self.modal is not None:
             self._handle_modal_key(key)
             return
-        if key in (ord("q"), 3):
+        if key == 3:
             self._request_quit()
-        elif key == ord("?"):
+            return
+        if key in (curses.KEY_LEFT, curses.KEY_UP, curses.KEY_BTAB):
+            self.focus = (self.focus - 1) % len(MENU_ITEMS)
+            return
+        if key in (curses.KEY_RIGHT, curses.KEY_DOWN, 9):
+            self.focus = (self.focus + 1) % len(MENU_ITEMS)
+            return
+        if key in (10, 13, curses.KEY_ENTER, 32):
+            self._dispatch_action(MENU_ITEMS[self.focus][0])
+            return
+        if 0 <= key < 128:
+            shortcut = chr(key)
+            for index, (item_key, _, _) in enumerate(MENU_ITEMS):
+                if shortcut == item_key:
+                    self.focus = index
+                    self._dispatch_action(item_key)
+                    return
+
+    def _dispatch_action(self, action: str) -> None:
+        if action == "q":
+            self._request_quit()
+        elif action == "?":
             self._open_message("Help", HELP_LINES)
-        elif key == ord("r"):
+        elif action == "r":
             self._refresh(auto=False)
-        elif key == ord("d"):
+        elif action == "d":
             self._open_dpi()
-        elif key == ord("p"):
+        elif action == "p":
             self._open_polling()
-        elif key == ord("c"):
+        elif action == "c":
             self._open_color()
-        elif key == ord("o"):
+        elif action == "o":
             self._toggle_lighting()
-        elif key == ord("a"):
+        elif action == "a":
             self._open_presets()
-        elif key == ord("v"):
+        elif action == "v":
             self._open_devices()
 
     def _handle_modal_key(self, key: int) -> None:
@@ -621,9 +640,9 @@ class App:
             return
         if kind == "list":
             items = modal["items"]
-            if key in (curses.KEY_UP, ord("k")):
+            if key in (curses.KEY_UP, curses.KEY_LEFT, ord("k"), curses.KEY_BTAB):
                 modal["index"] = max(0, modal["index"] - 1)
-            elif key in (curses.KEY_DOWN, ord("j")):
+            elif key in (curses.KEY_DOWN, curses.KEY_RIGHT, ord("j"), 9):
                 modal["index"] = min(len(items) - 1, modal["index"] + 1)
             elif key == curses.KEY_PPAGE:
                 modal["index"] = max(0, modal["index"] - 10)
@@ -884,8 +903,8 @@ class App:
             active_device_path(self.devices, (self.status or {}).get("transport")),
             width=cols - 4,
         )
-        key_lines = self._key_lines(cols)
-        footer_height = len(key_lines) + 1
+        menu_rows = self._menu_rows(cols)
+        footer_height = len(menu_rows) + 2
         max_status = max(4, rows - footer_height - 5)
         if len(status_lines) > max_status - 2:
             status_lines = status_lines[:max_status - 3] + ["..."]
@@ -910,8 +929,13 @@ class App:
                 self._safe_addstr(activity_top + 1 + index, 2, text, self._level_attr(level))
 
         footer_top = rows - footer_height
-        for index, line in enumerate(key_lines):
-            self._safe_addstr(footer_top + index, 0, line, self.attr_dim)
+        for row_index, row in enumerate(menu_rows):
+            x = 0
+            for text, selected in row:
+                attr = self.attr_selected if selected else self.attr_dim
+                self._safe_addstr(footer_top + row_index, x, text, attr)
+                x += len(text)
+        self._safe_addstr(rows - 2, 0, " Arrows/Tab move - Enter selects", self.attr_dim)
         self._safe_addstr(rows - 1, 0, self._footer_status(), self.attr_dim)
 
         if self.modal is not None:
@@ -941,19 +965,28 @@ class App:
             return f" {spinner} {self.busy_label}..."
         if self.status is None:
             return " Starting dashboard..."
+        updated = self.status_time or "--:--:--"
         if not self.status.get("connected"):
-            return " Not connected - retrying automatically"
-        remaining = max(0, int(self.next_refresh - time.monotonic()))
-        return f" Idle - next refresh in {remaining}s - {time.strftime('%H:%M:%S')}"
+            return f" Not connected - select Refresh - updated {updated}"
+        hint = MENU_ITEMS[self.focus][2]
+        return f" Updated {updated} - {hint}"
 
-    def _key_lines(self, width: int) -> list[str]:
-        full = " d DPI   p Polling   c Color   o LED power   a Preset   v Devices   r Refresh   ? Help   q Quit"
-        if len(full) <= width:
-            return [full]
-        return [
-            " d DPI  p Polling  c Color  o LED  a Preset",
-            " v Devices  r Refresh  ? Help  q Quit",
-        ]
+    def _menu_rows(self, width: int) -> list[list[tuple[str, bool]]]:
+        """Lay the action bar out into rows, marking the focused item."""
+        rows: list[list[tuple[str, bool]]] = []
+        row: list[tuple[str, bool]] = []
+        used = 0
+        for index, (shortcut, label, _) in enumerate(MENU_ITEMS):
+            text = f" {shortcut} {label} "
+            if row and used + len(text) > width:
+                rows.append(row)
+                row = []
+                used = 0
+            row.append((text, index == self.focus))
+            used += len(text)
+        if row:
+            rows.append(row)
+        return rows
 
     def _level_attr(self, level: str) -> int:
         return {
@@ -1058,6 +1091,6 @@ class App:
                 self._safe_addstr(top + 1 + index, left + 2, line[:width - 4], attr)
 
 
-def run(backend: Backend, refresh_seconds: float | None = None) -> int:
+def run(backend: Backend) -> int:
     """Run the interactive dashboard using a CLI-backed operation provider."""
-    return App(backend, refresh_seconds=refresh_seconds).run()
+    return App(backend).run()

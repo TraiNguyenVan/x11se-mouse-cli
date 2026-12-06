@@ -1,4 +1,5 @@
 import contextlib
+import curses
 import importlib.machinery
 import importlib.util
 import io
@@ -6,7 +7,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import x11se_tui as tui
@@ -125,7 +126,77 @@ class TuiBackendTests(unittest.TestCase):
 
 class TuiAppStateTests(unittest.TestCase):
     def make_app(self):
-        return tui.App(backend=object(), refresh_seconds=1.0)
+        return tui.App(backend=object())
+
+    def test_navigation_wraps_with_tab_and_arrows(self):
+        app = self.make_app()
+        self.assertEqual(app.focus, 0)
+        app._handle_key(9)
+        self.assertEqual(app.focus, 1)
+        app._handle_key(curses.KEY_RIGHT)
+        self.assertEqual(app.focus, 2)
+        app._handle_key(curses.KEY_LEFT)
+        self.assertEqual(app.focus, 1)
+        app._handle_key(curses.KEY_BTAB)
+        self.assertEqual(app.focus, 0)
+        app._handle_key(curses.KEY_UP)
+        self.assertEqual(app.focus, len(tui.MENU_ITEMS) - 1)
+        app._handle_key(curses.KEY_DOWN)
+        self.assertEqual(app.focus, 0)
+
+    def test_enter_opens_the_focused_action(self):
+        app = self.make_app()
+        app._handle_key(curses.KEY_LEFT)  # Quit
+        app._handle_key(curses.KEY_LEFT)  # Help
+        with patch.object(app, "_open_message") as open_message:
+            app._handle_key(10)
+        open_message.assert_called_once_with("Help", tui.HELP_LINES)
+
+    def test_letter_shortcut_moves_focus_and_opens_action(self):
+        app = self.make_app()
+        with patch.object(app, "_open_polling") as open_polling:
+            app._handle_key(ord("p"))
+        open_polling.assert_called_once()
+        self.assertEqual(tui.MENU_ITEMS[app.focus][0], "p")
+
+    def test_modal_list_accepts_tab_and_horizontal_arrows(self):
+        app = self.make_app()
+        app.presets = [400, 800, 1600]
+        app.status = {"dpi": 800}
+        app._open_presets()
+        app._handle_modal_key(curses.KEY_RIGHT)
+        self.assertEqual(app.modal["index"], 2)
+        app._handle_modal_key(curses.KEY_LEFT)
+        self.assertEqual(app.modal["index"], 1)
+        app._handle_modal_key(9)
+        self.assertEqual(app.modal["index"], 2)
+
+    def test_menu_rows_mark_exactly_one_selected_item(self):
+        app = self.make_app()
+        app.focus = 4
+        rows = app._menu_rows(60)
+        selected = [text for row in rows for text, on in row if on]
+        self.assertEqual(len(selected), 1)
+        self.assertIn("Presets", selected[0])
+        self.assertTrue(all(len(row) for row in rows))
+
+    def test_footer_shows_snapshot_time_and_no_countdown(self):
+        app = self.make_app()
+        app.status = {"connected": True}
+        app.status_time = "10:11:12"
+        text = app._footer_status()
+        self.assertIn("Updated 10:11:12", text)
+        self.assertNotIn("next refresh", text)
+
+    def test_idle_dashboard_does_not_schedule_device_refreshes(self):
+        app = self.make_app()
+        screen = Mock()
+        screen.getch.side_effect = [-1, -1, ord("q")]
+        with patch.object(app, "_submit") as submit, \
+             patch.object(app, "_init_colors"), patch.object(app, "_draw"), \
+             patch.object(curses, "curs_set"):
+            self.assertEqual(app._run(screen), 0)
+        submit.assert_called_once_with("bootstrap", app._bootstrap_job)
 
     def test_dpi_modal_opens_on_the_current_value(self):
         app = self.make_app()
@@ -256,11 +327,6 @@ class TuiHelperTests(unittest.TestCase):
         text = "\n".join(tui.format_status_lines(None))
         self.assertIn("Detecting...", text)
         self.assertIn("receiver, USB cable, or Bluetooth", text)
-
-    def test_refresh_interval_uses_bluetooth_backoff(self):
-        self.assertEqual(tui.refresh_interval({"transport": "bluetooth"}), 30.0)
-        self.assertEqual(tui.refresh_interval({"transport": "receiver"}), 5.0)
-        self.assertEqual(tui.refresh_interval(None), 5.0)
 
     def test_active_device_path_matches_transport(self):
         devices = {"devices": [

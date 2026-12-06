@@ -20,7 +20,7 @@ You can also run `x11se-mouse tui` to open it explicitly. From a checkout, run `
 
 ## Dashboard controls
 
-Use the arrow keys to move through a menu, Enter to select, and Esc to close it.
+Use the arrow keys or Tab to move through the action bar and menus. Shift+Tab moves backward, Enter selects, and Esc closes a dialog. The shortcuts below still work from the dashboard.
 
 | Key | Action |
 | --- | --- |
@@ -34,7 +34,7 @@ Use the arrow keys to move through a menu, Enter to select, and Esc to close it.
 | `?` | Toggle help |
 | `q` | Quit |
 
-The dashboard refreshes every 5 seconds over USB or the 2.4 GHz receiver and every 30 seconds over Bluetooth. It reads settings back before reporting a successful change. Quitting waits for any in-progress write to finish.
+The dashboard reads status on startup. Select **Refresh** or press `r` to get a fresh snapshot; there is no periodic refresh. The dashboard reads settings back before reporting a successful change. Quitting waits for any in-progress write to finish.
 
 | Connection | DPI | Polling rate | Lighting |
 | --- | --- | --- | --- |

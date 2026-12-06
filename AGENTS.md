@@ -11,6 +11,7 @@ Purpose: Standalone CLI driver for the Attack Shark X11SE mouse, with a curses d
 3. **Transaction serialization via `protocol_lock`**: run HID operations under `protocol_lock()`; lock file is `/run/user/<uid>/x11se-mouse-<uid>.lock`, falling back to `/tmp/x11se-mouse-<uid>.lock`. Prevents races between CLI and background `watch`.
 4. **Standard library only**: Python 3.10+ stdlib only; no external pip packages.
 5. **TUI delegates, never drives HID directly**: `x11se_tui.py` is presentation only. All TUI actions dispatch through the CLI handlers in `bin/x11se-mouse` so transport routing, serialization, and readback verification stay single-sourced.
+6. **No background HID polling in the TUI**: periodic HID status and lighting reads can cause cursor lag or stutter while the mouse is in use. Read status only at startup, on an explicit user refresh, or after a user-initiated write. Do not add an auto-refresh timer.
 
 ## Protocol & Hardware Invariants
 
